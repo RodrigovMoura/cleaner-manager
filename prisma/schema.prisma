@@ -22,6 +22,7 @@ model User {
 
   timezone        String   @default("Australia/Perth")
   homeAddress     String?
+  invoiceDueDays  Int      @default(7)
 
   clients  Client[]
   invoices Invoice[]

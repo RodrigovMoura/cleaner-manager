@@ -127,6 +127,7 @@ describe("invoice actions", () => {
         bankBsb: "123-456",
         bankAccountNo: "87654321",
         payId: null,
+        invoiceDueDays: 14,
       } as never);
 
       vi.mocked(prisma.invoice.create).mockResolvedValueOnce({
@@ -143,6 +144,7 @@ describe("invoice actions", () => {
           clientId: "client-1",
           userId: "user-1",
           invoiceNumber: `INV-${currentYear}-0001`,
+          dueDate: new Date("2026-10-01T10:00:00Z"),
           status: "PENDING",
         }),
       });

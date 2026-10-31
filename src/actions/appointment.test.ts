@@ -204,8 +204,8 @@ describe("appointment actions", () => {
 
     it("should update pending invoice when appointment date and price change", async () => {
       vi.mocked(getSession).mockResolvedValueOnce({ userId: "user-1" });
-      const originalDate = new Date("2026-10-10T10:00:00Z");
-      const newDate = new Date("2026-10-20T10:00:00Z");
+      const originalDate = new Date("2027-10-10T10:00:00Z");
+      const newDate = new Date("2027-10-20T10:00:00Z");
 
       vi.mocked(prisma.appointment.findFirst).mockResolvedValueOnce({
         id: "apt-123",
@@ -223,6 +223,7 @@ describe("appointment actions", () => {
       } as never);
 
       vi.mocked(prisma.appointment.update).mockResolvedValueOnce({ id: "apt-123" } as never);
+      vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({ invoiceDueDays: 14 } as never);
       vi.mocked(prisma.invoice.update).mockResolvedValueOnce({ id: "inv-999" } as never);
 
       const formData = new FormData();
@@ -234,7 +235,7 @@ describe("appointment actions", () => {
       expect(result.success).toBe(true);
 
       const expectedDueDate = new Date(newDate);
-      expectedDueDate.setDate(expectedDueDate.getDate() + 7);
+      expectedDueDate.setDate(expectedDueDate.getDate() + 14);
 
       expect(prisma.invoice.update).toHaveBeenCalledWith({
         where: { id: "inv-999" },
@@ -522,6 +523,7 @@ describe("appointment actions", () => {
         bankBsb: "062-000",
         bankAccountNo: "12345678",
         payId: null,
+        invoiceDueDays: 3,
       } as never);
       vi.mocked(prisma.invoice.create).mockResolvedValueOnce({ id: "inv-new-1" } as never);
 
@@ -544,6 +546,7 @@ describe("appointment actions", () => {
             clientId: "client-2",
             invoiceNumber: "INV-2026-0006",
             amount: new Prisma.Decimal(187.5),
+            dueDate: new Date("2026-11-04T10:00:00Z"),
             durationMinutes: 225,
             hourlyRate: mockAppointment.client.hourlyRate,
             status: "PENDING",

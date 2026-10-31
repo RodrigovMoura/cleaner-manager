@@ -9,6 +9,7 @@ import {
   isEmailAuthorized,
   validateRegistrationData,
   validateClientData,
+  validateInvoiceDueDays,
 } from "./validation";
 
 describe("Validation & Security Library", () => {
@@ -323,6 +324,24 @@ describe("Validation & Security Library", () => {
       expect(result.errors.email).toBeDefined();
       expect(result.errors.address).toBeDefined();
       expect(result.errors.reminderDaysBefore).toBeDefined();
+    });
+  });
+
+  describe("validateInvoiceDueDays", () => {
+    it("should accept valid integer days between 0 and 365", () => {
+      expect(validateInvoiceDueDays(0).isValid).toBe(true);
+      expect(validateInvoiceDueDays("7").isValid).toBe(true);
+      expect(validateInvoiceDueDays(30).isValid).toBe(true);
+      expect(validateInvoiceDueDays(365).isValid).toBe(true);
+      expect(validateInvoiceDueDays("").isValid).toBe(true);
+      expect(validateInvoiceDueDays(undefined).isValid).toBe(true);
+    });
+
+    it("should reject negative numbers, decimals, or values > 365", () => {
+      expect(validateInvoiceDueDays(-1).isValid).toBe(false);
+      expect(validateInvoiceDueDays(366).isValid).toBe(false);
+      expect(validateInvoiceDueDays("7.5").isValid).toBe(false);
+      expect(validateInvoiceDueDays("abc").isValid).toBe(false);
     });
   });
 });

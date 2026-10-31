@@ -15,11 +15,21 @@ interface BankDetailsData {
   payId: string | null;
   timezone?: string | null;
   homeAddress?: string | null;
+  invoiceDueDays?: number | null;
 }
 
 interface SettingsFormProps {
   initialData: BankDetailsData | null;
 }
+
+const DUE_DAYS_PRESETS = [
+  { label: "Same day", value: 0 },
+  { label: "1 day", value: 1 },
+  { label: "3 days", value: 3 },
+  { label: "7 days", value: 7 },
+  { label: "14 days", value: 14 },
+  { label: "30 days", value: 30 },
+] as const;
 
 const emptySubscribe = () => () => {};
 
@@ -31,6 +41,7 @@ export default function SettingsForm({ initialData }: SettingsFormProps) {
     payId: initialData?.payId || "",
     timezone: initialData?.timezone || DEFAULT_TIMEZONE,
     homeAddress: initialData?.homeAddress || "",
+    invoiceDueDays: String(initialData?.invoiceDueDays ?? 7),
   });
 
   const browserTz = useSyncExternalStore(
@@ -83,6 +94,7 @@ export default function SettingsForm({ initialData }: SettingsFormProps) {
     submitData.append("payId", formData.payId);
     submitData.append("timezone", formData.timezone);
     submitData.append("homeAddress", formData.homeAddress);
+    submitData.append("invoiceDueDays", formData.invoiceDueDays);
 
     startTransition(async () => {
       try {
@@ -230,6 +242,76 @@ export default function SettingsForm({ initialData }: SettingsFormProps) {
             </p>
           </div>
 
+          {/* Invoice Payment Terms (Due Date) */}
+          <div className='pt-4 border-t border-gray-100 space-y-3'>
+            <div>
+              <h3 className='text-sm font-bold text-gray-900'>Invoice Payment Terms (Due Date)</h3>
+              <p className='text-xs text-gray-500 mt-0.5'>
+                Choose how many days after the cleaning appointment your clients have to pay their invoice before it is marked overdue.
+              </p>
+            </div>
+
+            <div className='space-y-2.5'>
+              <div className='flex flex-wrap gap-2'>
+                {DUE_DAYS_PRESETS.map((preset) => {
+                  const isSelected = Number(formData.invoiceDueDays) === preset.value && formData.invoiceDueDays !== "";
+                  return (
+                    <button
+                      key={preset.value}
+                      type='button'
+                      onClick={() => {
+                        setFormData((prev) => ({ ...prev, invoiceDueDays: String(preset.value) }));
+                        if (errors.invoiceDueDays) setErrors((prev) => ({ ...prev, invoiceDueDays: undefined }));
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                        isSelected
+                          ? "bg-blue-600 text-white border-blue-600 shadow-2xs"
+                          : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100"
+                      }`}>
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className='space-y-1.5'>
+                <label
+                  htmlFor='invoiceDueDays'
+                  className='block text-xs font-bold text-gray-700 uppercase tracking-wider'>
+                  Days Until Due (0 – 365) <span className='text-red-500'>*</span>
+                </label>
+                <div className='flex items-center gap-2.5 max-w-xs'>
+                  <input
+                    id='invoiceDueDays'
+                    type='number'
+                    min={0}
+                    max={365}
+                    value={formData.invoiceDueDays}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/[^\d]/g, "").slice(0, 3);
+                      setFormData((prev) => ({ ...prev, invoiceDueDays: val }));
+                      if (errors.invoiceDueDays) setErrors((prev) => ({ ...prev, invoiceDueDays: undefined }));
+                    }}
+                    placeholder='7'
+                    className={`w-28 px-3.5 py-2 text-sm bg-white border rounded-xl font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                      errors.invoiceDueDays ? "border-red-300 focus:ring-red-400" : "border-gray-200"
+                    }`}
+                  />
+                  <span className='text-xs text-gray-500'>
+                    {Number(formData.invoiceDueDays || 0) === 0
+                      ? "Due on the same day (upon receipt)"
+                      : Number(formData.invoiceDueDays) === 1
+                        ? "day after cleaning"
+                        : "days after cleaning"}
+                  </span>
+                </div>
+                {errors.invoiceDueDays && (
+                  <p className='text-xs text-red-600 font-medium'>{errors.invoiceDueDays}</p>
+                )}
+              </div>
+            </div>
+          </div>
+
           {/* Timezone & Regional Preferences */}
           <div className='pt-4 border-t border-gray-100 space-y-3'>
             <div>
@@ -283,44 +365,40 @@ export default function SettingsForm({ initialData }: SettingsFormProps) {
             )}
           </div>
 
-          {/* Residential Address */}
+          {/* Home Address (End-of-Day Route) */}
           <div className='pt-5 border-t border-gray-100 space-y-3'>
-            <div>
-              <div className='flex items-center gap-2'>
-                <span className='text-base'>🏠</span>
-                <h3 className='text-sm font-bold text-gray-900'>Residential Address</h3>
+            <div className='flex items-start justify-between gap-2'>
+              <div>
+                <h3 className='text-sm font-bold text-gray-900 flex items-center gap-1.5'>
+                  <span>🏠</span>
+                  <span>Home Address (End-of-Day Route)</span>
+                </h3>
+                <p className='text-xs text-gray-500 mt-0.5'>
+                  Enables a quick Google Maps shortcut home on your dashboard once all daily cleanings are finished.
+                </p>
               </div>
-              <p className='text-xs text-gray-500 mt-0.5'>
-                Enter your home address. When you complete all clients of the day on your dashboard, a card will appear suggesting it&apos;s time to go home with a direct Google Maps button.
-              </p>
+              {formData.homeAddress && (
+                <a
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(formData.homeAddress)}`}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                  className='text-xs text-blue-600 hover:text-blue-700 font-semibold shrink-0 inline-flex items-center gap-1 py-1 px-2.5 bg-blue-50 hover:bg-blue-100/80 border border-blue-200 rounded-lg transition-colors'>
+                  <span>Test Route</span>
+                  <svg className='w-3 h-3' fill='none' stroke='currentColor' viewBox='0 0 24 24'>
+                    <path strokeLinecap='round' strokeLinejoin='round' strokeWidth='2' d='M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14' />
+                  </svg>
+                </a>
+              )}
             </div>
 
             <AddressAutocomplete
               name='homeAddress'
-              label='Home Address'
+              label='Residential Address'
               placeholder='e.g., 14 Example Way, Girrawheen WA 6064'
               value={formData.homeAddress}
               onChange={(val) => setFormData((prev) => ({ ...prev, homeAddress: val }))}
               required={false}
             />
-
-            {formData.homeAddress && (
-              <div className='flex items-center justify-between p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs'>
-                <span className='text-gray-600 truncate mr-2'>
-                  📍 {formData.homeAddress}
-                </span>
-                <a
-                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(formData.homeAddress)}`}
-                  target='_blank'
-                  rel='noopener noreferrer'
-                  className='text-blue-600 hover:text-blue-700 font-semibold shrink-0 inline-flex items-center gap-1'>
-                  <span>Test on Maps</span>
-                  <svg className='w-3 h-3' fill='none' stroke='currentColor' viewBox='0 0 24 24'>
-                    <path strokeLinecap='round' strokeLinejoin='round' strokeWidth='2' d='M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14' />
-                  </svg>
-                </a>
-              </div>
-            )}
           </div>
 
           <div className='pt-3 border-t border-gray-100 flex items-center justify-end'>
@@ -344,7 +422,7 @@ export default function SettingsForm({ initialData }: SettingsFormProps) {
         </form>
       </div>
 
-      {/* Right Column: Live Invoice Preview & End-of-Day Navigation */}
+      {/* Right Column: Live Invoice Preview */}
       <div className='lg:col-span-5 space-y-4'>
         <div className='bg-gradient-to-br from-gray-50 to-blue-50/40 border border-gray-200 rounded-2xl p-5 shadow-xs space-y-3.5'>
           <div className='flex items-center justify-between'>
@@ -404,6 +482,16 @@ export default function SettingsForm({ initialData }: SettingsFormProps) {
                 </div>
               )}
               <div className='flex items-center justify-between pt-1 border-t border-gray-100'>
+                <span className='text-gray-500'>Payment Terms:</span>
+                <span className='font-semibold text-gray-900'>
+                  {Number(formData.invoiceDueDays || 0) === 0
+                    ? "Due upon receipt"
+                    : Number(formData.invoiceDueDays) === 1
+                      ? "Due in 1 day"
+                      : `Due in ${formData.invoiceDueDays || 7} days`}
+                </span>
+              </div>
+              <div className='flex items-center justify-between pt-1 border-t border-gray-100'>
                 <span className='text-gray-500'>Reference:</span>
                 <span className='font-mono font-bold text-blue-600'>INV-2026-0042</span>
               </div>
@@ -415,53 +503,6 @@ export default function SettingsForm({ initialData }: SettingsFormProps) {
             <span>
               The reference number is automatically generated with each invoice so you can easily match incoming bank payments.
             </span>
-          </div>
-        </div>
-
-        {/* End-of-Day Navigation Preview Card */}
-        <div className='bg-gradient-to-br from-emerald-50/70 to-teal-50/50 border border-emerald-200/80 rounded-2xl p-5 shadow-xs space-y-3.5'>
-          <div className='flex items-center justify-between'>
-            <h3 className='text-xs font-bold text-emerald-900 uppercase tracking-wider flex items-center gap-1.5'>
-              <span>🚗</span>
-              <span>End-of-Day Navigation</span>
-            </h3>
-            {formData.homeAddress ? (
-              <span className='inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200'>
-                ✓ Ready
-              </span>
-            ) : (
-              <span className='inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200'>
-                No Address
-              </span>
-            )}
-          </div>
-
-          <p className='text-xs text-gray-600 leading-relaxed'>
-            Dashboard preview: When you finish your last scheduled cleaning of the day, this interactive card suggests heading home with direct Google Maps GPS navigation.
-          </p>
-
-          <div className='bg-white border border-emerald-100 rounded-xl p-3.5 space-y-2.5 shadow-2xs'>
-            <div className='flex items-start gap-2.5'>
-              <span className='text-xl'>🏠</span>
-              <div className='min-w-0 flex-1'>
-                <span className='text-xs font-bold text-gray-900 block'>
-                  Time to head home!
-                </span>
-                <p className='text-[11px] text-gray-500 truncate'>
-                  {formData.homeAddress ? `📍 ${formData.homeAddress}` : "Enter your home address on the left to activate."}
-                </p>
-              </div>
-            </div>
-
-            {formData.homeAddress && (
-              <a
-                href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(formData.homeAddress)}`}
-                target='_blank'
-                rel='noopener noreferrer'
-                className='w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-colors'>
-                <span>Open in Google Maps ➔</span>
-              </a>
-            )}
           </div>
         </div>
       </div>

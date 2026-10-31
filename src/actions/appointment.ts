@@ -214,8 +214,6 @@ export async function updateAppointmentStatus(
         !appointment.invoice
       ) {
         const invoiceNumber = await generateInvoiceNumber(session.userId);
-        const dueDate = new Date(appointment.date);
-        dueDate.setDate(dueDate.getDate() + 7);
 
         const user = await tx.user.findUnique({
           where: { id: session.userId },
@@ -224,8 +222,13 @@ export async function updateAppointmentStatus(
             bankBsb: true,
             bankAccountNo: true,
             payId: true,
+            invoiceDueDays: true,
           },
         });
+
+        const dueDays = user?.invoiceDueDays ?? 7;
+        const dueDate = new Date(appointment.date);
+        dueDate.setDate(dueDate.getDate() + dueDays);
 
         const createdInvoice = await tx.invoice.create({
           data: {
@@ -698,8 +701,13 @@ export async function updateAppointment(appointmentId: string, formData: FormDat
     });
 
     if (appointment.invoice && appointment.invoice.status === "PENDING") {
+      const user = await prisma.user.findUnique({
+        where: { id: session.userId },
+        select: { invoiceDueDays: true },
+      });
+      const dueDays = user?.invoiceDueDays ?? 7;
       const newDueDate = new Date(newDate);
-      newDueDate.setDate(newDueDate.getDate() + 7);
+      newDueDate.setDate(newDueDate.getDate() + dueDays);
 
       await prisma.invoice.update({
         where: { id: appointment.invoice.id },

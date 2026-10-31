@@ -441,6 +441,7 @@ export interface BankDetailsErrors {
   bankBsb?: string;
   bankAccountNo?: string;
   payId?: string;
+  invoiceDueDays?: string;
   form?: string;
 }
 
@@ -529,6 +530,27 @@ export function validatePayId(payId: unknown): ValidationResult {
 }
 
 /**
+ * Validates invoice payment terms in days (between 0 and 365 days).
+ */
+export function validateInvoiceDueDays(days: unknown): ValidationResult {
+  if (days === undefined || days === null || String(days).trim() === "") {
+    return { isValid: true };
+  }
+
+  const raw = String(days).trim();
+  if (!/^\d+$/.test(raw)) {
+    return { isValid: false, error: "Invoice payment terms must be between 0 and 365 days." };
+  }
+
+  const parsed = parseInt(raw, 10);
+  if (isNaN(parsed) || parsed < 0 || parsed > 365) {
+    return { isValid: false, error: "Invoice payment terms must be between 0 and 365 days." };
+  }
+
+  return { isValid: true };
+}
+
+/**
  * Validates all bank details submitted by the user.
  */
 export function validateBankDetails(data: {
@@ -536,6 +558,7 @@ export function validateBankDetails(data: {
   bankBsb?: unknown;
   bankAccountNo?: unknown;
   payId?: unknown;
+  invoiceDueDays?: unknown;
 }): { isValid: boolean; errors: BankDetailsErrors } {
   const errors: BankDetailsErrors = {};
 
@@ -561,6 +584,11 @@ export function validateBankDetails(data: {
   const payIdVal = validatePayId(data.payId);
   if (!payIdVal.isValid) {
     errors.payId = payIdVal.error;
+  }
+
+  const dueDaysVal = validateInvoiceDueDays(data.invoiceDueDays);
+  if (!dueDaysVal.isValid) {
+    errors.invoiceDueDays = dueDaysVal.error;
   }
 
   return {

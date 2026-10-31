@@ -63,6 +63,7 @@ describe("settings actions", () => {
           payId: true,
           timezone: true,
           homeAddress: true,
+          invoiceDueDays: true,
         },
       });
     });
@@ -116,6 +117,7 @@ describe("settings actions", () => {
       formData.append("bankAccountNo", "1234 5678"); // spaces will be stripped
       formData.append("payId", "rodrigo@clean.com");
       formData.append("homeAddress", "14 Example Way, Girrawheen WA 6064");
+      formData.append("invoiceDueDays", "14");
 
       const res = await updateBankDetails(formData);
       expect(res.success).toBe(true);
@@ -127,6 +129,7 @@ describe("settings actions", () => {
           bankAccountNo: "12345678",
           payId: "rodrigo@clean.com",
           homeAddress: "14 Example Way, Girrawheen WA 6064",
+          invoiceDueDays: 14,
         },
       });
       expect(prisma.invoice.updateMany).toHaveBeenCalledWith({
@@ -143,6 +146,20 @@ describe("settings actions", () => {
       });
       expect(revalidatePath).toHaveBeenCalledWith("/settings");
       expect(revalidatePath).toHaveBeenCalledWith("/invoices");
+    });
+
+    it("should reject invalid invoiceDueDays out of range", async () => {
+      vi.mocked(getSession).mockResolvedValueOnce({ userId: "u1" });
+
+      const formData = new FormData();
+      formData.append("bankBsb", "062-000");
+      formData.append("bankAccountNo", "12345678");
+      formData.append("invoiceDueDays", "400");
+
+      const res = await updateBankDetails(formData);
+      expect(res.success).toBe(false);
+      expect(res.errors?.invoiceDueDays).toContain("between 0 and 365 days");
+      expect(prisma.user.update).not.toHaveBeenCalled();
     });
   });
 });

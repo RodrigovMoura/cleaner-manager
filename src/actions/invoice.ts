@@ -81,10 +81,6 @@ export async function createInvoiceForAppointment(appointmentId: string) {
 
     const invoiceNumber = await generateInvoiceNumber(session.userId);
 
-    // Default due date is set to 7 days after the appointment date
-    const dueDate = new Date(appointment.date);
-    dueDate.setDate(dueDate.getDate() + 7);
-
     const user = await prisma.user.findUnique({
       where: { id: session.userId },
       select: {
@@ -92,8 +88,13 @@ export async function createInvoiceForAppointment(appointmentId: string) {
         bankBsb: true,
         bankAccountNo: true,
         payId: true,
+        invoiceDueDays: true,
       },
     });
+
+    const dueDays = user?.invoiceDueDays ?? 7;
+    const dueDate = new Date(appointment.date);
+    dueDate.setDate(dueDate.getDate() + dueDays);
 
     const invoice = await prisma.invoice.create({
       data: {

@@ -109,6 +109,7 @@ describe("registerUser server action", () => {
       payId: null,
       timezone: "Australia/Perth",
       homeAddress: null,
+      invoiceDueDays: 7,
     });
 
     const formData = new FormData();
@@ -141,6 +142,7 @@ describe("registerUser server action", () => {
       payId: null,
       timezone: "Australia/Perth",
       homeAddress: null,
+      invoiceDueDays: 7,
     });
 
     const formData = new FormData();
@@ -207,6 +209,7 @@ describe("loginUser server action", () => {
       payId: null,
       timezone: "Australia/Perth",
       homeAddress: null,
+      invoiceDueDays: 7,
     });
     vi.mocked(bcrypt.compare).mockResolvedValueOnce(false as never);
 
@@ -234,6 +237,7 @@ describe("loginUser server action", () => {
       payId: null,
       timezone: "Australia/Perth",
       homeAddress: null,
+      invoiceDueDays: 7,
     });
     vi.mocked(bcrypt.compare).mockResolvedValueOnce(true as never);
 

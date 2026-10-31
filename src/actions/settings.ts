@@ -34,6 +34,7 @@ export async function getUserBankDetails() {
       payId: true,
       timezone: true,
       homeAddress: true,
+      invoiceDueDays: true,
     },
   });
 
@@ -53,6 +54,7 @@ export async function updateBankDetails(formData: FormData): Promise<SettingsAct
     const rawPayId = formData.get("payId") as string;
     const rawTimezone = formData.get("timezone") as string;
     const rawHomeAddress = formData.get("homeAddress") as string;
+    const rawInvoiceDueDays = formData.get("invoiceDueDays");
 
     const bankAccountName = sanitizeInput(rawAccountName);
     const bankBsb = sanitizeInput(rawBsb);
@@ -60,12 +62,17 @@ export async function updateBankDetails(formData: FormData): Promise<SettingsAct
     const payId = sanitizeInput(rawPayId);
     const timezone = rawTimezone && isValidTimezone(rawTimezone) ? rawTimezone : undefined;
     const homeAddress = sanitizeInput(rawHomeAddress);
+    const invoiceDueDaysStr =
+      rawInvoiceDueDays !== null && rawInvoiceDueDays !== undefined
+        ? sanitizeInput(String(rawInvoiceDueDays))
+        : "";
 
     const validation = validateBankDetails({
       bankAccountName,
       bankBsb,
       bankAccountNo,
       payId,
+      invoiceDueDays: invoiceDueDaysStr,
     });
 
     if (!validation.isValid) {
@@ -87,6 +94,7 @@ export async function updateBankDetails(formData: FormData): Promise<SettingsAct
       payId: string | null;
       timezone?: string;
       homeAddress: string | null;
+      invoiceDueDays?: number;
     } = {
       bankAccountName: bankAccountName || null,
       bankBsb: formattedBsbVal,
@@ -97,6 +105,10 @@ export async function updateBankDetails(formData: FormData): Promise<SettingsAct
 
     if (timezone) {
       updateData.timezone = timezone;
+    }
+
+    if (invoiceDueDaysStr !== "") {
+      updateData.invoiceDueDays = parseInt(invoiceDueDaysStr, 10);
     }
 
     await prisma.user.update({
