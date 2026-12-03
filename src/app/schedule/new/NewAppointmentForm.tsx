@@ -43,6 +43,7 @@ export default function NewAppointmentForm({ clients, defaultClientId }: NewAppo
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [message, setMessage] = useState("");
   const [recurrence, setRecurrence] = useState<RecurrenceType>("none");
+  const [recurrenceMode, setRecurrenceMode] = useState<"ongoing" | "fixed">("ongoing");
   const [occurrences, setOccurrences] = useState("4");
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -216,6 +217,7 @@ export default function NewAppointmentForm({ clients, defaultClientId }: NewAppo
                   checked={recurrence === "weekly"}
                   onChange={() => {
                     setRecurrence("weekly");
+                    setRecurrenceMode("ongoing");
                     setOccurrences("4");
                   }}
                   className='sr-only'
@@ -236,6 +238,7 @@ export default function NewAppointmentForm({ clients, defaultClientId }: NewAppo
                   checked={recurrence === "biweekly"}
                   onChange={() => {
                     setRecurrence("biweekly");
+                    setRecurrenceMode("ongoing");
                     setOccurrences("6");
                   }}
                   className='sr-only'
@@ -256,6 +259,7 @@ export default function NewAppointmentForm({ clients, defaultClientId }: NewAppo
                   checked={recurrence === "monthly"}
                   onChange={() => {
                     setRecurrence("monthly");
+                    setRecurrenceMode("ongoing");
                     setOccurrences("6");
                   }}
                   className='sr-only'
@@ -265,45 +269,92 @@ export default function NewAppointmentForm({ clients, defaultClientId }: NewAppo
             </div>
           </div>
 
-          {/* Recurring Occurrences Picker */}
+          {/* Recurring Schedule Duration Mode: Ongoing (default) vs Fixed Term */}
           {recurrence !== "none" && (
-            <div className='p-4 bg-blue-50/60 border border-blue-100 rounded-xl space-y-3 animate-in fade-in duration-200'>
+            <div className='p-4 bg-blue-50/60 border border-blue-100 rounded-xl space-y-3.5 animate-in fade-in duration-200'>
+              <input type='hidden' name='recurrenceMode' value={recurrenceMode} />
+
               <span className='block text-xs font-semibold text-blue-900 uppercase tracking-wider'>
-                How many recurring visits to create? (
+                Schedule Duration (
                 {recurrence === "weekly"
                   ? "Every week"
                   : recurrence === "biweekly"
-                  ? "Every 2 weeks"
-                  : "Every month"}
+                    ? "Every 2 weeks"
+                    : "Every month"}
                 )
               </span>
-              <div className='grid grid-cols-3 gap-2.5'>
-                {RECURRENCE_OPTIONS[recurrence].map((opt) => {
-                  const isSelected = occurrences === opt.value;
-                  return (
-                    <label
-                      key={opt.value}
-                      className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center cursor-pointer transition-all ${
-                        isSelected
-                          ? "bg-white border-blue-500 shadow-xs text-blue-900 ring-2 ring-blue-500/20"
-                          : "bg-white/80 border-gray-200 text-gray-700 hover:bg-white"
-                      }`}>
-                      <input
-                        type='radio'
-                        name='occurrences'
-                        value={opt.value}
-                        checked={isSelected}
-                        onChange={() => setOccurrences(opt.value)}
-                        className='sr-only'
-                      />
-                      <span className='text-sm font-bold'>{opt.label}</span>
-                      <span className='text-[10px] text-gray-500 mt-0.5'>{opt.sub}</span>
-                    </label>
-                  );
-                })}
+
+              <div className='grid grid-cols-1 sm:grid-cols-2 gap-2.5'>
+                <button
+                  type='button'
+                  onClick={() => setRecurrenceMode("ongoing")}
+                  className={`flex flex-col items-start p-3 rounded-xl border text-left transition-all ${
+                    recurrenceMode === "ongoing"
+                      ? "bg-white border-blue-500 shadow-xs text-blue-950 ring-2 ring-blue-500/20"
+                      : "bg-white/80 border-gray-200 text-gray-700 hover:bg-white"
+                  }`}>
+                  <div className='flex items-center justify-between w-full gap-2'>
+                    <span className='text-sm font-bold'>Ongoing (until cancelled)</span>
+                    <span className='text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-100 text-blue-700'>
+                      Default
+                    </span>
+                  </div>
+                  <span className='text-[11px] text-gray-500 mt-1 leading-snug'>
+                    Automatically keeps the next{" "}
+                    {recurrence === "monthly" ? "6 months" : "3 months"} scheduled until you cancel the recurrence.
+                  </span>
+                </button>
+
+                <button
+                  type='button'
+                  onClick={() => setRecurrenceMode("fixed")}
+                  className={`flex flex-col items-start p-3 rounded-xl border text-left transition-all ${
+                    recurrenceMode === "fixed"
+                      ? "bg-white border-blue-500 shadow-xs text-blue-950 ring-2 ring-blue-500/20"
+                      : "bg-white/80 border-gray-200 text-gray-700 hover:bg-white"
+                  }`}>
+                  <span className='text-sm font-bold'>Fixed number of visits</span>
+                  <span className='text-[11px] text-gray-500 mt-1 leading-snug'>
+                    Schedule a set block of visits without automatic renewal.
+                  </span>
+                </button>
               </div>
+
+              {recurrenceMode === "fixed" && (
+                <div className='space-y-2 pt-1'>
+                  <span className='block text-[11px] font-semibold text-blue-900/90 uppercase tracking-wider'>
+                    How many visits to create?
+                  </span>
+                  <div className='grid grid-cols-3 gap-2.5'>
+                    {RECURRENCE_OPTIONS[recurrence].map((opt) => {
+                      const isSelected = occurrences === opt.value;
+                      return (
+                        <label
+                          key={opt.value}
+                          className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center cursor-pointer transition-all ${
+                            isSelected
+                              ? "bg-white border-blue-500 shadow-xs text-blue-900 ring-2 ring-blue-500/20"
+                              : "bg-white/80 border-gray-200 text-gray-700 hover:bg-white"
+                          }`}>
+                          <input
+                            type='radio'
+                            name='occurrences'
+                            value={opt.value}
+                            checked={isSelected}
+                            onChange={() => setOccurrences(opt.value)}
+                            className='sr-only'
+                          />
+                          <span className='text-sm font-bold'>{opt.label}</span>
+                          <span className='text-[10px] text-gray-500 mt-0.5'>{opt.sub}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <p className='text-xs text-blue-700/80'>
-                💡 Individual appointments can still be rescheduled or cancelled anytime from the Schedule page.
+                💡 Individual appointments can still be rescheduled or cancelled anytime without affecting the rest of the schedule.
               </p>
             </div>
           )}

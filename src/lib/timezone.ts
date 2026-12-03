@@ -236,3 +236,75 @@ export function getGreetingInTimezone(
   if (hour < 18) return "Good afternoon";
   return "Good evening";
 }
+
+export interface ZonedDateParts {
+  year: number;
+  month: number; // 1..12
+  day: number; // 1..31
+  hours: number; // 0..23
+  minutes: number; // 0..59
+  dayOfWeek: number; // 0 (Sun) .. 6 (Sat)
+  timeOfDay: string; // "HH:mm"
+}
+
+const WEEKDAY_SHORT_MAP: Record<string, number> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+};
+
+/**
+ * Extracts calendar date and 24h local time parts for a Date in a specific timezone.
+ */
+export function getZonedDateParts(date: Date, timeZoneInput?: string | null): ZonedDateParts {
+  const timeZone = resolveTimezone(timeZoneInput);
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    weekday: "short",
+  });
+
+  const parts = formatter.formatToParts(date);
+  const getPart = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? "";
+
+  const year = parseInt(getPart("year"), 10);
+  const month = parseInt(getPart("month"), 10);
+  const day = parseInt(getPart("day"), 10);
+  const rawHours = parseInt(getPart("hour"), 10);
+  const hours = rawHours === 24 ? 0 : rawHours;
+  const minutes = parseInt(getPart("minute"), 10);
+  const dayOfWeek = WEEKDAY_SHORT_MAP[getPart("weekday")] ?? 0;
+  const timeOfDay = `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+
+  return { year, month, day, hours, minutes, dayOfWeek, timeOfDay };
+}
+
+/**
+ * Converts a wall-clock date & time in a given timezone to the corresponding UTC Date.
+ * Performs two-pass offset refinement to remain accurate across DST transitions.
+ */
+export function zonedDateTimeToUtc(
+  year: number,
+  month: number,
+  day: number,
+  hours: number,
+  minutes: number,
+  timeZoneInput?: string | null,
+): Date {
+  const timeZone = resolveTimezone(timeZoneInput);
+  const utcGuess = new Date(Date.UTC(year, month - 1, day, hours, minutes, 0, 0));
+  const offset1 = getTimezoneOffsetMs(utcGuess, timeZone);
+  const candidate = new Date(utcGuess.getTime() - offset1);
+  const offset2 = getTimezoneOffsetMs(candidate, timeZone);
+  return new Date(utcGuess.getTime() - offset2);
+}

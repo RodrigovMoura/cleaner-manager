@@ -15,6 +15,8 @@ export interface SerializedAppointment {
   paymentMethod?: "BANK_TRANSFER" | "CASH" | string | null;
   durationMinutes?: number | null;
   hasInvoice?: boolean;
+  isRecurring?: boolean;
+  recurrenceFrequency?: string | null;
   client: {
     id: string;
     name: string;
@@ -275,6 +277,8 @@ export default function ScheduleView({
                       clientPreferredPaymentMethod={apt.client.preferredPaymentMethod || "BANK_TRANSFER"}
                       clientHourlyRate={apt.client.hourlyRate ? Number(apt.client.hourlyRate) : 50}
                       hasInvoice={Boolean(apt.hasInvoice)}
+                      isRecurring={Boolean(apt.isRecurring)}
+                      recurrenceFrequency={apt.recurrenceFrequency ?? null}
                     />
                   </div>
                 </div>

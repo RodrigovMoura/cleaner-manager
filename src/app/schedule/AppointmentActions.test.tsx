@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import AppointmentActions from "./AppointmentActions";
 
-import { cancelAppointment } from "@/actions/appointment";
+import { cancelAppointment, updateAppointment } from "@/actions/appointment";
 
 vi.mock("@/actions/appointment", () => ({
   updateAppointmentStatus: vi.fn().mockResolvedValue({ success: true, message: "Status updated" }),
@@ -327,5 +327,39 @@ describe("AppointmentActions Component", () => {
 
     expect(cancelAppointment).toHaveBeenCalledWith("apt-fri-2", "ALL_WITHOUT_EXCEPTION");
     expect(screen.queryByRole("heading", { name: /cancel cleaning/i })).not.toBeInTheDocument();
+  });
+
+  it("shows edit scope options for recurring appointments and submits THIS_AND_FUTURE when selected", async () => {
+    vi.mocked(updateAppointment).mockResolvedValueOnce({
+      success: true,
+      message: "Updated this cleaning and 3 future recurring visit(s)!",
+    });
+
+    render(
+      <AppointmentActions
+        appointmentId='apt-rec-1'
+        currentStatus='SCHEDULED'
+        clientName='Maria Santos'
+        initialDate='2027-01-10T09:00:00.000Z'
+        initialPrice={120}
+        isRecurring={true}
+        recurrenceFrequency='WEEKLY'
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /edit/i }));
+
+    const thisAndFutureRadio = screen.getByLabelText(/this and all future appointments/i);
+    fireEvent.click(thisAndFutureRadio);
+    expect(thisAndFutureRadio).toBeChecked();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    });
+
+    expect(updateAppointment).toHaveBeenCalledTimes(1);
+    const [calledId, calledFormData] = vi.mocked(updateAppointment).mock.calls[0];
+    expect(calledId).toBe("apt-rec-1");
+    expect((calledFormData as FormData).get("editScope")).toBe("THIS_AND_FUTURE");
   });
 });

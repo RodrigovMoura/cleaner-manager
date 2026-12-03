@@ -18,6 +18,8 @@ interface AppointmentActionsProps {
   clientPreferredPaymentMethod?: "BANK_TRANSFER" | "CASH" | string;
   clientHourlyRate?: number;
   hasInvoice?: boolean;
+  isRecurring?: boolean;
+  recurrenceFrequency?: string | null;
 }
 
 interface CancelConflictDetails {
@@ -39,6 +41,8 @@ export default function AppointmentActions({
   clientPreferredPaymentMethod = "BANK_TRANSFER",
   clientHourlyRate = 50,
   hasInvoice = false,
+  isRecurring = false,
+  recurrenceFrequency = null,
 }: AppointmentActionsProps) {
   const hourlyRate = clientHourlyRate > 0 ? clientHourlyRate : 50;
 
@@ -61,6 +65,7 @@ export default function AppointmentActions({
   const [editPrice, setEditPrice] = useState(() =>
     initialPrice !== undefined && initialPrice !== null ? Number(initialPrice).toFixed(2) : "",
   );
+  const [editScope, setEditScope] = useState<"THIS_ONLY" | "THIS_AND_FUTURE">("THIS_ONLY");
   const [formError, setFormError] = useState<string | null>(null);
   const [completeError, setCompleteError] = useState<string | null>(null);
   const [isGeneratingInvoice, setIsGeneratingInvoice] = useState(false);
@@ -91,6 +96,7 @@ export default function AppointmentActions({
     if (initialPrice !== undefined && initialPrice !== null) {
       setEditPrice(Number(initialPrice).toFixed(2));
     }
+    setEditScope("THIS_ONLY");
     setFormError(null);
     setIsEditModalOpen(true);
   };
@@ -189,6 +195,10 @@ export default function AppointmentActions({
         if (!isNaN(localDate.getTime())) {
           formData.set("date", localDate.toISOString());
         }
+      }
+
+      if (isRecurring && currentStatus === "SCHEDULED") {
+        formData.set("editScope", editScope);
       }
 
       const result = await updateAppointment(appointmentId, formData);
@@ -461,6 +471,72 @@ export default function AppointmentActions({
                   />
                 </div>
               </div>
+
+              {isRecurring && currentStatus === "SCHEDULED" && (
+                <div className='space-y-2 pt-1'>
+                  <label className='block text-xs font-semibold text-gray-700 uppercase tracking-wider'>
+                    Apply Changes To
+                  </label>
+                  <div className='grid grid-cols-1 gap-2'>
+                    <div
+                      onClick={() => setEditScope("THIS_ONLY")}
+                      className={`p-3 rounded-xl border-2 transition-all cursor-pointer flex items-start gap-2.5 ${
+                        editScope === "THIS_ONLY"
+                          ? "border-blue-600 bg-blue-50/40 shadow-2xs"
+                          : "border-gray-200 hover:border-gray-300 bg-white"
+                      }`}>
+                      <input
+                        type='radio'
+                        id={`edit-scope-single-${appointmentId}`}
+                        name={`editScopeRadio-${appointmentId}`}
+                        value='THIS_ONLY'
+                        checked={editScope === "THIS_ONLY"}
+                        onChange={() => setEditScope("THIS_ONLY")}
+                        className='mt-0.5 text-blue-600 focus:ring-blue-500 cursor-pointer'
+                      />
+                      <div className='min-w-0 flex-1'>
+                        <label
+                          htmlFor={`edit-scope-single-${appointmentId}`}
+                          className='font-bold text-xs text-gray-900 block cursor-pointer'>
+                          Only this appointment
+                        </label>
+                        <p className='text-[11px] text-gray-500 mt-0.5 leading-tight'>
+                          Keeps the regular{" "}
+                          {recurrenceFrequency ? recurrenceFrequency.toLowerCase() : "recurring"} schedule unchanged.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div
+                      onClick={() => setEditScope("THIS_AND_FUTURE")}
+                      className={`p-3 rounded-xl border-2 transition-all cursor-pointer flex items-start gap-2.5 ${
+                        editScope === "THIS_AND_FUTURE"
+                          ? "border-blue-600 bg-blue-50/40 shadow-2xs"
+                          : "border-gray-200 hover:border-gray-300 bg-white"
+                      }`}>
+                      <input
+                        type='radio'
+                        id={`edit-scope-future-${appointmentId}`}
+                        name={`editScopeRadio-${appointmentId}`}
+                        value='THIS_AND_FUTURE'
+                        checked={editScope === "THIS_AND_FUTURE"}
+                        onChange={() => setEditScope("THIS_AND_FUTURE")}
+                        className='mt-0.5 text-blue-600 focus:ring-blue-500 cursor-pointer'
+                      />
+                      <div className='min-w-0 flex-1'>
+                        <label
+                          htmlFor={`edit-scope-future-${appointmentId}`}
+                          className='font-bold text-xs text-gray-900 block cursor-pointer'>
+                          This and all future appointments
+                        </label>
+                        <p className='text-[11px] text-gray-500 mt-0.5 leading-tight'>
+                          Updates this cleaning, all upcoming visits in this series, and future auto-renewals.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className='flex items-center justify-end gap-2.5 pt-3 border-t border-gray-100'>
                 <button
@@ -981,16 +1057,20 @@ export default function AppointmentActions({
                       onChange={() => setCancelScope("ALL_FOR_CLIENT")}
                       className='mt-0.5 text-red-600 focus:ring-red-500 cursor-pointer'
                     />
-                    <div className='min-w-0 flex-1'>
-                      <label
-                        htmlFor={`cancel-scope-all-${appointmentId}`}
-                        className='font-bold text-xs sm:text-sm text-gray-900 block cursor-pointer'>
-                        All appointments for this client
-                      </label>
-                      <p className='text-[11px] text-gray-500 mt-0.5 leading-tight'>
-                        Cancel all existing scheduled cleanings for {clientName || "this client"}.
-                      </p>
-                    </div>
+                      <div className='min-w-0 flex-1'>
+                        <label
+                          htmlFor={`cancel-scope-all-${appointmentId}`}
+                          className='font-bold text-xs sm:text-sm text-gray-900 block cursor-pointer'>
+                          {isRecurring
+                            ? "This and all future appointments (stop recurrence)"
+                            : "All appointments for this client"}
+                        </label>
+                        <p className='text-[11px] text-gray-500 mt-0.5 leading-tight'>
+                          {isRecurring
+                            ? `Cancel all upcoming cleanings for ${clientName || "this client"} and stop any future recurring visits from being generated.`
+                            : `Cancel all existing scheduled cleanings for ${clientName || "this client"}.`}
+                        </p>
+                      </div>
                   </div>
                 </div>
               </div>

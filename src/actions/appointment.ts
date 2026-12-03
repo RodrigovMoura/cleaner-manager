@@ -4,8 +4,15 @@ import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { sendInvoiceEmail, generateInvoiceNumber } from "./invoice";
-import { Prisma, AppointmentStatus, PaymentMethod } from "@prisma/client";
+import { Prisma, AppointmentStatus, PaymentMethod, RecurrenceFrequency } from "@prisma/client";
 import { addMonths } from "@/lib/date";
+import { getZonedDateParts, resolveTimezone } from "@/lib/timezone";
+import {
+  computeOccurrenceDateAtStep,
+  generateOccurrencesToHorizon,
+  type RecurrenceFrequencyValue,
+} from "@/lib/recurrence";
+import { extendRecurringSchedule } from "@/lib/recurrence-service";
 
 export async function createAppointment(formData: FormData) {
   try {
@@ -18,6 +25,7 @@ export async function createAppointment(formData: FormData) {
     const dateStr = formData.get("date") as string;
     const priceStr = formData.get("price") as string;
     const recurrence = (formData.get("recurrence") as string) || "none";
+    const recurrenceMode = (formData.get("recurrenceMode") as string) || "";
     const occurrencesStr = formData.get("occurrences") as string;
 
     if (!clientId || !dateStr || !priceStr) {
@@ -39,8 +47,12 @@ export async function createAppointment(formData: FormData) {
       return { success: false, message: "Invalid price format." };
     }
 
+    const isRecurringFrequency =
+      recurrence === "weekly" || recurrence === "biweekly" || recurrence === "monthly";
+    const isOngoing = isRecurringFrequency && recurrenceMode === "ongoing";
+
     let occurrences = 1;
-    if (recurrence === "weekly" || recurrence === "biweekly" || recurrence === "monthly") {
+    if (isRecurringFrequency && !isOngoing) {
       const parsed = parseInt(occurrencesStr || "1", 10);
       occurrences = isNaN(parsed) ? 1 : Math.max(1, Math.min(parsed, 52));
     }
@@ -48,9 +60,93 @@ export async function createAppointment(formData: FormData) {
     // Verify client belongs to current user (multi-tenant security)
     const client = await prisma.client.findFirst({
       where: { id: clientId, userId: session.userId },
+      include: {
+        user: {
+          select: {
+            timezone: true,
+          },
+        },
+      },
     });
     if (!client) {
       return { success: false, message: "Client not found or unauthorized." };
+    }
+
+    const clientHourlyRate = client.hourlyRate ? Number(client.hourlyRate) : 50;
+    const estimatedDuration =
+      clientHourlyRate > 0 ? Math.round((Number(price) / clientHourlyRate) * 60) : undefined;
+
+    const frequencyLabel =
+      recurrence === "weekly"
+        ? "weekly "
+        : recurrence === "biweekly"
+          ? "bi-weekly "
+          : recurrence === "monthly"
+            ? "monthly "
+            : "";
+
+    if (isOngoing) {
+      const frequencyEnum: RecurrenceFrequency =
+        recurrence === "weekly"
+          ? RecurrenceFrequency.WEEKLY
+          : recurrence === "biweekly"
+            ? RecurrenceFrequency.BIWEEKLY
+            : RecurrenceFrequency.MONTHLY;
+
+      const timeZone = resolveTimezone(client.user?.timezone);
+      const anchorParts = getZonedDateParts(baseDate, timeZone);
+
+      const initialDates = generateOccurrencesToHorizon({
+        startDate: baseDate,
+        frequency: frequencyEnum as RecurrenceFrequencyValue,
+        timeOfDay: anchorParts.timeOfDay,
+        dayOfMonth: anchorParts.day,
+        timeZone,
+        lastGeneratedDate: null,
+      });
+
+      const lastGeneratedDate = initialDates[initialDates.length - 1] ?? baseDate;
+
+      const series = await prisma.recurringSchedule.create({
+        data: {
+          clientId,
+          frequency: frequencyEnum,
+          status: "ACTIVE",
+          autoRenew: true,
+          startDate: baseDate,
+          timeOfDay: anchorParts.timeOfDay,
+          dayOfWeek: anchorParts.dayOfWeek,
+          dayOfMonth: anchorParts.day,
+          price: new Prisma.Decimal(price),
+          durationMinutes: estimatedDuration ?? null,
+          lastGeneratedDate,
+        },
+      });
+
+      const appointmentsData: Prisma.AppointmentCreateManyInput[] = initialDates.map((d) => ({
+        clientId,
+        seriesId: series.id,
+        scheduledAnchorDate: d,
+        date: d,
+        price,
+        durationMinutes: estimatedDuration,
+        status: AppointmentStatus.SCHEDULED,
+      }));
+
+      await prisma.appointment.createMany({
+        data: appointmentsData,
+        skipDuplicates: true,
+      });
+
+      revalidatePath("/schedule");
+      revalidatePath(`/clients/${clientId}`);
+      revalidatePath("/calendar");
+      revalidatePath("/");
+
+      return {
+        success: true,
+        message: `Ongoing ${frequencyLabel}schedule created! ${initialDates.length} upcoming visits scheduled and will auto-renew until cancelled.`,
+      };
     }
 
     const appointmentsData: Prisma.AppointmentCreateManyInput[] = [];
@@ -69,9 +165,6 @@ export async function createAppointment(formData: FormData) {
         appointmentDate = new Date(baseDate);
       }
 
-      const clientHourlyRate = client.hourlyRate ? Number(client.hourlyRate) : 50;
-      const estimatedDuration = clientHourlyRate > 0 ? Math.round((Number(price) / clientHourlyRate) * 60) : undefined;
-
       appointmentsData.push({
         clientId,
         date: appointmentDate,
@@ -89,15 +182,6 @@ export async function createAppointment(formData: FormData) {
     revalidatePath(`/clients/${clientId}`);
     revalidatePath("/calendar");
     revalidatePath("/");
-
-    const frequencyLabel =
-      recurrence === "weekly"
-        ? "weekly "
-        : recurrence === "biweekly"
-        ? "bi-weekly "
-        : recurrence === "monthly"
-        ? "monthly "
-        : "";
 
     return {
       success: true,
@@ -132,6 +216,14 @@ export async function getAppointments(view: "upcoming" | "history" = "upcoming")
     include: {
       client: true,
       invoice: true,
+      series: {
+        select: {
+          id: true,
+          frequency: true,
+          status: true,
+          autoRenew: true,
+        },
+      },
     },
     orderBy: {
       date: isHistory ? "desc" : "asc",
@@ -278,7 +370,17 @@ export async function updateAppointmentStatus(
       }
     }
 
+    // Reactive rolling-window top-up when a recurring visit is completed
+    if (newStatus === "COMPLETED" && appointment.seriesId) {
+      try {
+        await extendRecurringSchedule(appointment.seriesId);
+      } catch (extError) {
+        console.error("Non-fatal error extending recurring series:", extError);
+      }
+    }
+
     revalidatePath("/schedule");
+    revalidatePath("/calendar");
     revalidatePath("/invoices");
     revalidatePath(`/clients/${appointment.clientId}`);
     revalidatePath("/");
@@ -325,7 +427,13 @@ const WEEKDAY_NAMES = [
 ] as const;
 
 function partitionClientScheduledAppointments<
-  T extends { id: string; date: Date | string; createdAt?: Date | string },
+  T extends {
+    id: string;
+    date: Date | string;
+    createdAt?: Date | string;
+    seriesId?: string | null;
+    series?: { frequency?: string | null } | null;
+  },
 >(targetAppointment: T, allScheduled: T[]) {
   const targetDate = new Date(targetAppointment.date);
   const isValidTargetDate = !isNaN(targetDate.getTime());
@@ -343,6 +451,50 @@ function partitionClientScheduledAppointments<
   const targetWeekday = targetDate.getDay();
   const targetDayOfMonth = targetDate.getDate();
   const weekdayName = WEEKDAY_NAMES[targetWeekday];
+
+  // If the appointment belongs to an explicit RecurringSchedule, partition cleanly by seriesId
+  if (targetAppointment.seriesId) {
+    const matchingBySeries = allScheduled.filter(
+      (apt) =>
+        apt.seriesId === targetAppointment.seriesId &&
+        new Date(apt.date).getTime() >= targetDate.getTime(),
+    );
+    const matchingSet = new Set(matchingBySeries.map((a) => a.id));
+    if (!matchingSet.has(targetAppointment.id)) {
+      matchingBySeries.unshift(targetAppointment);
+      matchingSet.add(targetAppointment.id);
+    }
+
+    const otherBySeries = allScheduled.filter((apt) => !matchingSet.has(apt.id));
+    const freq = targetAppointment.series?.frequency;
+    const seriesRecurrenceLabel =
+      freq === "WEEKLY"
+        ? "weekly"
+        : freq === "BIWEEKLY"
+          ? "bi-weekly"
+          : freq === "MONTHLY"
+            ? "monthly"
+            : null;
+
+    const otherWeekdays = Array.from(
+      new Set(
+        otherBySeries
+          .map((apt) => {
+            const d = new Date(apt.date);
+            return !isNaN(d.getTime()) ? WEEKDAY_NAMES[d.getDay()] : null;
+          })
+          .filter((w): w is (typeof WEEKDAY_NAMES)[number] => Boolean(w)),
+      ),
+    );
+
+    return {
+      matchingAppointments: matchingBySeries,
+      otherAppointments: otherBySeries,
+      weekdayName,
+      recurrenceLabel: seriesRecurrenceLabel,
+      otherWeekdays,
+    };
+  }
 
   const sameWeekday = allScheduled.filter((apt) => {
     const d = new Date(apt.date);
@@ -480,6 +632,14 @@ export async function cancelAppointment(
       },
       include: {
         client: true,
+        series: {
+          select: {
+            id: true,
+            frequency: true,
+            status: true,
+            autoRenew: true,
+          },
+        },
       },
     });
 
@@ -494,6 +654,15 @@ export async function cancelAppointment(
           status: AppointmentStatus.CANCELLED,
         },
       });
+
+      // Keep the recurring schedule ACTIVE and top up its rolling window if needed
+      if (appointment.seriesId) {
+        try {
+          await extendRecurringSchedule(appointment.seriesId);
+        } catch (extError) {
+          console.error("Non-fatal error extending recurring series:", extError);
+        }
+      }
 
       revalidatePath("/schedule");
       revalidatePath(`/clients/${appointment.clientId}`);
@@ -515,6 +684,14 @@ export async function cancelAppointment(
           status: AppointmentStatus.SCHEDULED,
           client: {
             userId: session.userId,
+          },
+        },
+        include: {
+          series: {
+            select: {
+              id: true,
+              frequency: true,
+            },
           },
         },
         orderBy: {
@@ -567,6 +744,25 @@ export async function cancelAppointment(
         },
       });
 
+      // End this recurring schedule so no future appointments will be auto-generated
+      if (appointment.seriesId && prisma.recurringSchedule?.updateMany) {
+        await prisma.recurringSchedule.updateMany({
+          where: {
+            id: appointment.seriesId,
+            clientId: appointment.clientId,
+            client: {
+              userId: session.userId,
+            },
+            status: "ACTIVE",
+          },
+          data: {
+            status: "ENDED",
+            autoRenew: false,
+            endedAt: new Date(),
+          },
+        });
+      }
+
       revalidatePath("/schedule");
       revalidatePath(`/clients/${appointment.clientId}`);
       revalidatePath("/calendar");
@@ -575,7 +771,7 @@ export async function cancelAppointment(
 
       return {
         success: true,
-        message: `Successfully cancelled ${result.count} ${weekdayName}${recurrenceLabel ? ` (${recurrenceLabel})` : ""} scheduled cleaning(s) for ${appointment.client.name}.`,
+        message: `Successfully cancelled ${result.count} ${weekdayName}${recurrenceLabel ? ` (${recurrenceLabel})` : ""} scheduled cleaning(s) for ${appointment.client.name}${appointment.seriesId ? " and stopped future recurring generation" : ""}.`,
         count: result.count,
       };
     }
@@ -592,6 +788,24 @@ export async function cancelAppointment(
         status: AppointmentStatus.CANCELLED,
       },
     });
+
+    // End all active recurring schedules for this client so no future visits will be auto-generated
+    if (prisma.recurringSchedule?.updateMany) {
+      await prisma.recurringSchedule.updateMany({
+        where: {
+          clientId: appointment.clientId,
+          client: {
+            userId: session.userId,
+          },
+          status: "ACTIVE",
+        },
+        data: {
+          status: "ENDED",
+          autoRenew: false,
+          endedAt: new Date(),
+        },
+      });
+    }
 
     revalidatePath("/schedule");
     revalidatePath(`/clients/${appointment.clientId}`);
@@ -626,9 +840,19 @@ export async function getAppointmentById(appointmentId: string) {
     include: {
       client: true,
       invoice: true,
+      series: {
+        select: {
+          id: true,
+          frequency: true,
+          status: true,
+          autoRenew: true,
+        },
+      },
     },
   });
 }
+
+export type EditScope = "THIS_ONLY" | "THIS_AND_FUTURE";
 
 export async function updateAppointment(appointmentId: string, formData: FormData) {
   try {
@@ -643,6 +867,8 @@ export async function updateAppointment(appointmentId: string, formData: FormDat
 
     const dateStr = formData.get("date") as string;
     const priceStr = formData.get("price") as string | null;
+    const rawEditScope = (formData.get("editScope") as string | null) || "THIS_ONLY";
+    const editScope: EditScope = rawEditScope === "THIS_AND_FUTURE" ? "THIS_AND_FUTURE" : "THIS_ONLY";
 
     if (!dateStr || dateStr.trim() === "") {
       return { success: false, message: "Date and time are required." };
@@ -661,8 +887,17 @@ export async function updateAppointment(appointmentId: string, formData: FormDat
         },
       },
       include: {
-        client: true,
+        client: {
+          include: {
+            user: {
+              select: {
+                timezone: true,
+              },
+            },
+          },
+        },
         invoice: true,
+        series: true,
       },
     });
 
@@ -690,6 +925,128 @@ export async function updateAppointment(appointmentId: string, formData: FormDat
     }
 
     const reminderReset = dateChanged ? { reminderSentAt: null } : {};
+
+    if (editScope === "THIS_AND_FUTURE" && appointment.seriesId && appointment.series) {
+      const series = appointment.series;
+      const timeZone = resolveTimezone(appointment.client.user?.timezone);
+      const newParts = getZonedDateParts(newDate, timeZone);
+      const clientHourlyRate = appointment.client.hourlyRate ? Number(appointment.client.hourlyRate) : 50;
+      const updatedDuration =
+        clientHourlyRate > 0 ? Math.round((Number(newPrice) / clientHourlyRate) * 60) : series.durationMinutes;
+
+      const futureScheduled = await prisma.appointment.findMany({
+        where: {
+          seriesId: series.id,
+          status: AppointmentStatus.SCHEDULED,
+          date: {
+            gte: appointment.date,
+          },
+          client: {
+            userId: session.userId,
+          },
+        },
+        orderBy: {
+          date: "asc",
+        },
+      });
+
+      const targetList = futureScheduled.some((a) => a.id === appointment.id)
+        ? futureScheduled
+        : [appointment, ...futureScheduled];
+
+      const shiftedDates = targetList.map((_, idx) =>
+        computeOccurrenceDateAtStep({
+          startDate: newDate,
+          frequency: series.frequency as RecurrenceFrequencyValue,
+          stepIndex: idx,
+          timeOfDay: newParts.timeOfDay,
+          dayOfMonth: newParts.day,
+          timeZone,
+        }),
+      );
+
+      const newLastGenerated = shiftedDates[shiftedDates.length - 1] ?? newDate;
+
+      await prisma.$transaction(async (tx) => {
+        // Clear anchor dates first so shifting inside the same series cannot hit the unique constraint
+        await tx.appointment.updateMany({
+          where: {
+            id: { in: targetList.map((a) => a.id) },
+          },
+          data: {
+            scheduledAnchorDate: null,
+          },
+        });
+
+        for (let i = 0; i < targetList.length; i++) {
+          const item = targetList[i];
+          const shiftedDate = shiftedDates[i];
+          const itemDateChanged = shiftedDate.getTime() !== new Date(item.date).getTime();
+
+          await tx.appointment.update({
+            where: { id: item.id },
+            data: {
+              date: shiftedDate,
+              scheduledAnchorDate: shiftedDate,
+              price: newPrice,
+              durationMinutes: updatedDuration,
+              ...(itemDateChanged ? { reminderSentAt: null } : {}),
+            },
+          });
+        }
+
+        await tx.recurringSchedule.update({
+          where: { id: series.id },
+          data: {
+            startDate: newDate,
+            timeOfDay: newParts.timeOfDay,
+            dayOfWeek: newParts.dayOfWeek,
+            dayOfMonth: newParts.day,
+            price: newPrice,
+            durationMinutes: updatedDuration,
+            lastGeneratedDate: newLastGenerated,
+          },
+        });
+      });
+
+      if (appointment.invoice && appointment.invoice.status === "PENDING") {
+        const user = await prisma.user.findUnique({
+          where: { id: session.userId },
+          select: { invoiceDueDays: true },
+        });
+        const dueDays = user?.invoiceDueDays ?? 7;
+        const newDueDate = new Date(newDate);
+        newDueDate.setDate(newDueDate.getDate() + dueDays);
+
+        await prisma.invoice.update({
+          where: { id: appointment.invoice.id },
+          data: {
+            dueDate: newDueDate,
+            amount: newPrice,
+          },
+        });
+      }
+
+      if (series.status === "ACTIVE" && series.autoRenew) {
+        try {
+          await extendRecurringSchedule(series.id);
+        } catch (extError) {
+          console.error("Non-fatal error extending recurring series after edit:", extError);
+        }
+      }
+
+      revalidatePath("/schedule");
+      revalidatePath("/calendar");
+      revalidatePath(`/schedule/${appointmentId}/edit`);
+      revalidatePath("/invoices");
+      revalidatePath(`/clients/${appointment.clientId}`);
+      revalidatePath("/");
+
+      return {
+        success: true,
+        message: `Updated this cleaning and ${Math.max(0, targetList.length - 1)} future recurring visit(s)!`,
+      };
+    }
 
     await prisma.appointment.update({
       where: { id: appointmentId },
@@ -719,6 +1076,7 @@ export async function updateAppointment(appointmentId: string, formData: FormDat
     }
 
     revalidatePath("/schedule");
+    revalidatePath("/calendar");
     revalidatePath(`/schedule/${appointmentId}/edit`);
     revalidatePath("/invoices");
     revalidatePath(`/clients/${appointment.clientId}`);
@@ -728,5 +1086,80 @@ export async function updateAppointment(appointmentId: string, formData: FormDat
   } catch (error) {
     console.error("Failed to update appointment:", error);
     return { success: false, message: "An error occurred while updating the appointment. Please try again." };
+  }
+}
+
+export async function endRecurringSchedule(seriesId: string, cancelFutureAppointments = true) {
+  try {
+    const session = await getSession();
+    if (!session?.userId) {
+      return { success: false, message: "Unauthorized: Please log in to continue." };
+    }
+
+    if (!seriesId) {
+      return { success: false, message: "Recurring schedule ID is required." };
+    }
+
+    const series = await prisma.recurringSchedule.findFirst({
+      where: {
+        id: seriesId,
+        client: {
+          userId: session.userId,
+        },
+      },
+      include: {
+        client: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+      },
+    });
+
+    if (!series) {
+      return { success: false, message: "Recurring schedule not found or unauthorized." };
+    }
+
+    await prisma.recurringSchedule.update({
+      where: { id: series.id },
+      data: {
+        status: "ENDED",
+        autoRenew: false,
+        endedAt: new Date(),
+      },
+    });
+
+    let cancelledCount = 0;
+    if (cancelFutureAppointments) {
+      const cancelled = await prisma.appointment.updateMany({
+        where: {
+          seriesId: series.id,
+          status: AppointmentStatus.SCHEDULED,
+          client: {
+            userId: session.userId,
+          },
+        },
+        data: {
+          status: AppointmentStatus.CANCELLED,
+        },
+      });
+      cancelledCount = cancelled.count;
+    }
+
+    revalidatePath(`/clients/${series.clientId}`);
+    revalidatePath("/schedule");
+    revalidatePath("/calendar");
+    revalidatePath("/");
+
+    return {
+      success: true,
+      message: cancelFutureAppointments
+        ? `Recurring schedule ended for ${series.client.name} and ${cancelledCount} upcoming appointment(s) cancelled.`
+        : `Recurring schedule ended for ${series.client.name}. Existing scheduled visits were kept.`,
+    };
+  } catch (error) {
+    console.error("Failed to end recurring schedule:", error);
+    return { success: false, message: "An error occurred while ending the recurring schedule." };
   }
 }

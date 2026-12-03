@@ -29,6 +29,8 @@ export default async function SchedulePage({ searchParams }: SchedulePageProps) 
       paymentMethod: apt.paymentMethod,
       durationMinutes: apt.durationMinutes,
       hasInvoice: Boolean(apt.invoice),
+      isRecurring: Boolean(apt.seriesId && apt.series?.status === "ACTIVE"),
+      recurrenceFrequency: apt.series?.frequency ?? null,
       client: {
         id: apt.client.id,
         name: apt.client.name,

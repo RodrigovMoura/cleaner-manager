@@ -56,14 +56,59 @@ model Client {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  appointments       Appointment[]
+  invoices           Invoice[]
+  recurringSchedules RecurringSchedule[]
+}
+
+model RecurringSchedule {
+  id       String @id @default(uuid())
+  clientId String
+  client   Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  frequency RecurrenceFrequency
+  status    RecurringScheduleStatus @default(ACTIVE)
+  autoRenew Boolean                 @default(true)
+
+  startDate  DateTime
+  timeOfDay  String // "HH:mm" in the account owner's timezone
+  dayOfWeek  Int // 0 (Sun) - 6 (Sat) in the account owner's timezone
+  dayOfMonth Int // 1 - 31 in the account owner's timezone
+
+  price           Decimal
+  durationMinutes Int?
+
+  lastGeneratedDate DateTime?
+  endedAt           DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
   appointments Appointment[]
-  invoices     Invoice[]
+
+  @@index([clientId, status])
+  @@index([status, autoRenew])
+}
+
+enum RecurrenceFrequency {
+  WEEKLY
+  BIWEEKLY
+  MONTHLY
+}
+
+enum RecurringScheduleStatus {
+  ACTIVE
+  ENDED
 }
 
 model Appointment {
   id       String @id @default(uuid())
   clientId String
   client   Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  seriesId            String?
+  series              RecurringSchedule? @relation(fields: [seriesId], references: [id], onDelete: SetNull)
+  scheduledAnchorDate DateTime?
 
   date   DateTime
   price  Decimal
@@ -79,6 +124,9 @@ model Appointment {
   updatedAt DateTime @updatedAt
 
   invoice Invoice?
+
+  @@unique([seriesId, scheduledAnchorDate])
+  @@index([seriesId])
 }
 
 enum PaymentMethod {

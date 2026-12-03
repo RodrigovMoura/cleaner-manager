@@ -8,6 +8,7 @@ import {
   formatTimeInTimezone,
   getCalendarDaysDiffInTimezone,
 } from "@/lib/timezone";
+import { extendAllActiveRecurringSchedules } from "@/lib/recurrence-service";
 
 export async function GET(request: NextRequest) {
   // 1. Validate Cron authentication
@@ -20,6 +21,8 @@ export async function GET(request: NextRequest) {
   const results = {
     remindersSent: 0,
     overdueNoticesSent: 0,
+    recurringSeriesExtended: 0,
+    recurringAppointmentsCreated: 0,
     errors: [] as string[],
   };
 
@@ -163,6 +166,16 @@ export async function GET(request: NextRequest) {
           results.errors.push(`Overdue error (${inv.id}): ${error.message}`);
         }
       }
+    }
+
+    // -------------------------------------------------------------
+    // TASK 3: Rolling-Window Auto-Renewal for Active Recurring Schedules
+    // -------------------------------------------------------------
+    const recurrenceSweep = await extendAllActiveRecurringSchedules(now);
+    results.recurringSeriesExtended = recurrenceSweep.seriesExtended;
+    results.recurringAppointmentsCreated = recurrenceSweep.appointmentsCreated;
+    if (recurrenceSweep.errors.length > 0) {
+      results.errors.push(...recurrenceSweep.errors);
     }
 
     return NextResponse.json({ success: true, timestamp: now.toISOString(), results });

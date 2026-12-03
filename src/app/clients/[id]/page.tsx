@@ -2,8 +2,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getClientById } from "@/actions/client";
 import AppointmentActions from "@/app/schedule/AppointmentActions";
+import RecurringSchedulesCard, {
+  type SerializedRecurringSchedule,
+} from "./RecurringSchedulesCard";
 import { resolveTimezone, formatInTimezone, formatTimeInTimezone } from "@/lib/timezone";
 import { formatDuration } from "@/lib/date";
+import type { RecurrenceFrequencyValue } from "@/lib/recurrence";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -41,6 +45,33 @@ export default async function ClientDetailsPage({ params }: PageProps) {
   });
 
   const invoices = client.invoices || [];
+
+  const serializedRecurringSchedules: SerializedRecurringSchedule[] = (
+    client.recurringSchedules || []
+  ).map((s) => {
+    const upcomingCount = appointments.filter(
+      (a) => a.seriesId === s.id && a.status === "SCHEDULED",
+    ).length;
+
+    return {
+      id: s.id,
+      frequency: s.frequency as RecurrenceFrequencyValue,
+      status: s.status,
+      autoRenew: s.autoRenew,
+      timeOfDay: s.timeOfDay,
+      dayOfWeek: s.dayOfWeek,
+      dayOfMonth: s.dayOfMonth,
+      price: Number(s.price),
+      lastGeneratedLabel: s.lastGeneratedDate
+        ? formatInTimezone(s.lastGeneratedDate, timeZone, {
+            day: "numeric",
+            month: "short",
+            year: "numeric",
+          })
+        : null,
+      upcomingCount,
+    };
+  });
 
   return (
     <div className='max-w-5xl mx-auto p-4 sm:p-6 lg:p-8 text-gray-900 space-y-6'>
@@ -151,6 +182,13 @@ export default async function ClientDetailsPage({ params }: PageProps) {
               </li>
             </ul>
           </div>
+
+          {/* Recurring Schedules Management */}
+          <RecurringSchedulesCard
+            clientId={client.id}
+            clientName={client.name}
+            schedules={serializedRecurringSchedules}
+          />
         </div>
 
         {/* Right Column: Appointments & Invoices */}
@@ -240,6 +278,8 @@ export default async function ClientDetailsPage({ params }: PageProps) {
                           clientPreferredPaymentMethod={client.preferredPaymentMethod}
                           clientHourlyRate={client.hourlyRate ? Number(client.hourlyRate) : 50}
                           hasInvoice={Boolean(apt.invoice)}
+                          isRecurring={Boolean(apt.seriesId && apt.series?.status === "ACTIVE")}
+                          recurrenceFrequency={apt.series?.frequency ?? null}
                         />
                       </div>
                     </div>

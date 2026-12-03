@@ -25,6 +25,8 @@ export default async function EditSchedulePage({ params }: PageProps) {
           date: appointment.date.toISOString(),
           price: Number(appointment.price),
           status: appointment.status,
+          isRecurring: Boolean(appointment.seriesId && appointment.series?.status === "ACTIVE"),
+          recurrenceFrequency: appointment.series?.frequency ?? null,
         }}
       />
     </div>

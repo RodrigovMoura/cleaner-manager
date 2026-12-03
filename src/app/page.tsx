@@ -67,7 +67,17 @@ export default async function HomePage() {
         date: { gte: startOfToday, lte: endOfToday },
         status: { in: ["SCHEDULED", "COMPLETED"] },
       },
-      include: { client: true, invoice: true },
+      include: {
+        client: true,
+        invoice: true,
+        series: {
+          select: {
+            id: true,
+            frequency: true,
+            status: true,
+          },
+        },
+      },
       orderBy: { date: "asc" },
     }),
 
@@ -493,6 +503,8 @@ export default async function HomePage() {
                       clientPreferredPaymentMethod={apt.client.preferredPaymentMethod}
                       clientHourlyRate={apt.client.hourlyRate ? Number(apt.client.hourlyRate) : 50}
                       hasInvoice={Boolean(apt.invoice)}
+                      isRecurring={Boolean(apt.seriesId && apt.series?.status === "ACTIVE")}
+                      recurrenceFrequency={apt.series?.frequency ?? null}
                     />
                   </div>
                 </div>

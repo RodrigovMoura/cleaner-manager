@@ -1,9 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { updateAppointment, getAppointmentById, createAppointment, updateAppointmentStatus, cancelAppointment } from "./appointment";
+import {
+  updateAppointment,
+  getAppointmentById,
+  createAppointment,
+  updateAppointmentStatus,
+  cancelAppointment,
+  endRecurringSchedule,
+} from "./appointment";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { AppointmentStatus, Prisma } from "@prisma/client";
+import { extendRecurringSchedule } from "@/lib/recurrence-service";
 
 // Mock dependencies
 vi.mock("@/lib/prisma", () => ({
@@ -19,6 +27,13 @@ vi.mock("@/lib/prisma", () => ({
       update: vi.fn(),
       updateMany: vi.fn(),
     },
+    recurringSchedule: {
+      create: vi.fn(),
+      findFirst: vi.fn(),
+      findUnique: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+    },
     invoice: {
       count: vi.fn(),
       create: vi.fn(),
@@ -29,6 +44,14 @@ vi.mock("@/lib/prisma", () => ({
     },
     $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(prisma)),
   },
+}));
+
+vi.mock("@/lib/recurrence-service", () => ({
+  extendRecurringSchedule: vi.fn().mockResolvedValue({
+    seriesId: "series-1",
+    createdCount: 0,
+    newLastGeneratedDate: null,
+  }),
 }));
 
 vi.mock("@/lib/auth", () => ({
@@ -85,6 +108,14 @@ describe("appointment actions", () => {
         include: {
           client: true,
           invoice: true,
+          series: {
+            select: {
+              id: true,
+              frequency: true,
+              status: true,
+              autoRenew: true,
+            },
+          },
         },
       });
     });
@@ -819,6 +850,236 @@ describe("appointment actions", () => {
           status: AppointmentStatus.CANCELLED,
         },
       });
+    });
+
+    it("should end the recurring schedule when cancelling with SAME_RECURRENCE on a series appointment", async () => {
+      vi.mocked(getSession).mockResolvedValueOnce({ userId: "user-1" });
+      const targetApt = {
+        id: "apt-s1",
+        clientId: "client-1",
+        seriesId: "series-1",
+        date: new Date("2027-01-10T01:00:00Z"),
+        status: AppointmentStatus.SCHEDULED,
+        client: { id: "client-1", name: "Alice", userId: "user-1" },
+        series: { id: "series-1", frequency: "WEEKLY", status: "ACTIVE", autoRenew: true },
+      };
+
+      const allScheduled = [
+        targetApt,
+        {
+          id: "apt-s2",
+          clientId: "client-1",
+          seriesId: "series-1",
+          date: new Date("2027-01-17T01:00:00Z"),
+          status: AppointmentStatus.SCHEDULED,
+        },
+      ];
+
+      vi.mocked(prisma.appointment.findFirst).mockResolvedValueOnce(targetApt as never);
+      vi.mocked(prisma.appointment.findMany).mockResolvedValueOnce(allScheduled as never);
+      vi.mocked(prisma.appointment.updateMany).mockResolvedValueOnce({ count: 2 } as never);
+      vi.mocked(prisma.recurringSchedule.updateMany).mockResolvedValueOnce({ count: 1 } as never);
+
+      const result = await cancelAppointment("apt-s1", "SAME_RECURRENCE");
+      expect(result.success).toBe(true);
+      expect(prisma.recurringSchedule.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: "series-1",
+            status: "ACTIVE",
+          }),
+          data: expect.objectContaining({
+            status: "ENDED",
+            autoRenew: false,
+          }),
+        }),
+      );
+    });
+
+    it("should trigger reactive rolling-window refill when cancelling THIS_ONLY on a recurring appointment", async () => {
+      vi.mocked(getSession).mockResolvedValueOnce({ userId: "user-1" });
+      const targetApt = {
+        id: "apt-s1",
+        clientId: "client-1",
+        seriesId: "series-1",
+        date: new Date("2027-01-10T01:00:00Z"),
+        status: AppointmentStatus.SCHEDULED,
+        client: { id: "client-1", name: "Alice", userId: "user-1" },
+      };
+
+      vi.mocked(prisma.appointment.findFirst).mockResolvedValueOnce(targetApt as never);
+      vi.mocked(prisma.appointment.update).mockResolvedValueOnce({ id: "apt-s1" } as never);
+
+      const result = await cancelAppointment("apt-s1", "THIS_ONLY");
+      expect(result.success).toBe(true);
+      expect(extendRecurringSchedule).toHaveBeenCalledWith("series-1");
+      expect(prisma.recurringSchedule.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("ongoing recurring schedules & THIS_AND_FUTURE edits", () => {
+    it("should create an ongoing RecurringSchedule and materialize initial horizon visits", async () => {
+      vi.mocked(getSession).mockResolvedValueOnce({ userId: "user-1" });
+      vi.mocked(prisma.client.findFirst).mockResolvedValueOnce({
+        id: "client-1",
+        userId: "user-1",
+        hourlyRate: new Prisma.Decimal(50),
+        user: { timezone: "Australia/Perth" },
+      } as never);
+      vi.mocked(prisma.recurringSchedule.create).mockResolvedValueOnce({
+        id: "series-new",
+      } as never);
+      vi.mocked(prisma.appointment.createMany).mockResolvedValueOnce({ count: 13 } as never);
+
+      const futureDate = new Date(Date.now() + 86400000 * 3);
+      const formData = new FormData();
+      formData.append("clientId", "client-1");
+      formData.append("date", futureDate.toISOString());
+      formData.append("price", "120.00");
+      formData.append("recurrence", "weekly");
+      formData.append("recurrenceMode", "ongoing");
+
+      const result = await createAppointment(formData);
+      expect(result.success).toBe(true);
+      expect(result.message).toContain("auto-renew until cancelled");
+      expect(prisma.recurringSchedule.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            clientId: "client-1",
+            frequency: "WEEKLY",
+            status: "ACTIVE",
+            autoRenew: true,
+          }),
+        }),
+      );
+      expect(prisma.appointment.createMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          skipDuplicates: true,
+          data: expect.arrayContaining([
+            expect.objectContaining({
+              clientId: "client-1",
+              seriesId: "series-new",
+            }),
+          ]),
+        }),
+      );
+    });
+
+    it("should trigger reactive extendRecurringSchedule when completing a recurring appointment", async () => {
+      vi.mocked(getSession).mockResolvedValueOnce({ userId: "user-1" });
+      const mockApt = {
+        id: "apt-rec-1",
+        clientId: "client-1",
+        seriesId: "series-active",
+        date: new Date("2027-01-10T01:00:00Z"),
+        price: new Prisma.Decimal(120),
+        durationMinutes: 144,
+        status: AppointmentStatus.SCHEDULED,
+        paymentMethod: null,
+        client: {
+          id: "client-1",
+          userId: "user-1",
+          enableInvoice: false,
+          preferredPaymentMethod: "CASH",
+        },
+        invoice: null,
+      };
+      vi.mocked(prisma.appointment.findFirst).mockResolvedValueOnce(mockApt as never);
+      vi.mocked(prisma.appointment.update).mockResolvedValueOnce({} as never);
+
+      const result = await updateAppointmentStatus("apt-rec-1", "COMPLETED", "CASH");
+      expect(result.success).toBe(true);
+      expect(extendRecurringSchedule).toHaveBeenCalledWith("series-active");
+    });
+
+    it("should update this and all future appointments plus RecurringSchedule when editScope is THIS_AND_FUTURE", async () => {
+      vi.mocked(getSession).mockResolvedValueOnce({ userId: "user-1" });
+      const originalDate1 = new Date(Date.now() + 86400000 * 7);
+      const originalDate2 = new Date(Date.now() + 86400000 * 14);
+      const shiftedDate1 = new Date(Date.now() + 86400000 * 8);
+
+      const mockApt = {
+        id: "apt-1",
+        clientId: "client-1",
+        seriesId: "series-1",
+        date: originalDate1,
+        price: new Prisma.Decimal(120),
+        status: AppointmentStatus.SCHEDULED,
+        client: {
+          id: "client-1",
+          userId: "user-1",
+          hourlyRate: new Prisma.Decimal(50),
+          user: { timezone: "Australia/Perth" },
+        },
+        invoice: null,
+        series: {
+          id: "series-1",
+          frequency: "WEEKLY",
+          status: "ACTIVE",
+          autoRenew: true,
+          durationMinutes: 144,
+        },
+      };
+
+      vi.mocked(prisma.appointment.findFirst).mockResolvedValueOnce(mockApt as never);
+      vi.mocked(prisma.appointment.findMany).mockResolvedValueOnce([
+        mockApt,
+        { id: "apt-2", date: originalDate2, status: AppointmentStatus.SCHEDULED },
+      ] as never);
+      vi.mocked(prisma.appointment.updateMany).mockResolvedValueOnce({ count: 2 } as never);
+      vi.mocked(prisma.appointment.update).mockResolvedValue({} as never);
+      vi.mocked(prisma.recurringSchedule.update).mockResolvedValueOnce({} as never);
+
+      const formData = new FormData();
+      formData.append("date", shiftedDate1.toISOString());
+      formData.append("price", "150.00");
+      formData.append("editScope", "THIS_AND_FUTURE");
+
+      const result = await updateAppointment("apt-1", formData);
+      expect(result.success).toBe(true);
+      expect(result.message).toContain("1 future recurring visit(s)");
+      expect(prisma.recurringSchedule.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: "series-1" },
+          data: expect.objectContaining({
+            price: new Prisma.Decimal(150),
+          }),
+        }),
+      );
+      expect(extendRecurringSchedule).toHaveBeenCalledWith("series-1");
+    });
+
+    it("should end a recurring schedule and cancel future appointments via endRecurringSchedule", async () => {
+      vi.mocked(getSession).mockResolvedValueOnce({ userId: "user-1" });
+      vi.mocked(prisma.recurringSchedule.findFirst).mockResolvedValueOnce({
+        id: "series-1",
+        clientId: "client-1",
+        client: { id: "client-1", name: "Alice" },
+      } as never);
+      vi.mocked(prisma.recurringSchedule.update).mockResolvedValueOnce({} as never);
+      vi.mocked(prisma.appointment.updateMany).mockResolvedValueOnce({ count: 6 } as never);
+
+      const result = await endRecurringSchedule("series-1", true);
+      expect(result.success).toBe(true);
+      expect(result.message).toContain("6 upcoming appointment(s) cancelled");
+      expect(prisma.recurringSchedule.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: "series-1" },
+          data: expect.objectContaining({
+            status: "ENDED",
+            autoRenew: false,
+          }),
+        }),
+      );
+      expect(prisma.appointment.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            seriesId: "series-1",
+            status: AppointmentStatus.SCHEDULED,
+          }),
+          data: { status: AppointmentStatus.CANCELLED },
+        }),
+      );
     });
   });
 });

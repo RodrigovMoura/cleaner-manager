@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { startOfWeek, addDays, isSameDay, isSameMonth, getMonthGrid } from "@/lib/date";
+import { getClientDeviceType, type ClientDeviceType } from "@/lib/device";
 
 export interface CalendarAppointment {
   id: string;
@@ -33,10 +34,24 @@ type CalendarViewMode = "day" | "week" | "2weeks" | "month";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+const subscribeToViewport = (callback: () => void) => {
+  window.addEventListener("resize", callback);
+  return () => window.removeEventListener("resize", callback);
+};
+
+const getClientDeviceSnapshot = (): ClientDeviceType => getClientDeviceType();
+const getServerDeviceSnapshot = (): ClientDeviceType => "mobile";
+
 export default function CalendarView({ appointments }: CalendarViewProps) {
   const [view, setView] = useState<CalendarViewMode>("week");
   const [currentDate, setCurrentDate] = useState<Date>(() => new Date());
   const [selectedAppointment, setSelectedAppointment] = useState<CalendarAppointment | null>(null);
+  const deviceType = useSyncExternalStore(
+    subscribeToViewport,
+    getClientDeviceSnapshot,
+    getServerDeviceSnapshot,
+  );
+  const isDesktop = deviceType === "desktop";
 
   // Close modal on Escape
   useEffect(() => {
@@ -179,6 +194,45 @@ export default function CalendarView({ appointments }: CalendarViewProps) {
     return `${first} ${lastInitial}.`;
   };
 
+  const renderDetailedAppointmentCard = (apt: CalendarAppointment) => (
+    <button
+      key={apt.id}
+      type='button'
+      onClick={() => setSelectedAppointment(apt)}
+      title={`${formatTime(apt.date)} - ${apt.client.name} ($${apt.price.toFixed(2)}) - ${apt.status}`}
+      className={`w-full p-2 rounded-xl border text-xs cursor-pointer transition-all hover:shadow-xs block ${
+        apt.status === "COMPLETED"
+          ? "bg-emerald-50/70 border-emerald-200 hover:border-emerald-300"
+          : apt.status === "CANCELLED"
+            ? "bg-gray-50 border-gray-200"
+            : "bg-blue-50/70 border-blue-200 hover:border-blue-300"
+      }`}>
+      {/* 1. Time (24h) - left-aligned */}
+      <div className='font-bold text-xs text-blue-700 tracking-tight text-left'>
+        {formatTime(apt.date)}
+      </div>
+      {/* 2. Name with last name initial - left-aligned */}
+      <div className='font-semibold text-gray-900 truncate text-xs text-left mt-0.5'>
+        {getClientWeekName(apt.client.name)}
+      </div>
+      {/* 3. Thin separator line after name and centered Status */}
+      <div
+        className={`border-t border-black/10 mt-1.5 pt-1 text-center text-[11px] truncate ${
+          apt.status === "COMPLETED"
+            ? "text-emerald-700 font-medium"
+            : apt.status === "CANCELLED"
+              ? "text-rose-600 font-medium line-through"
+              : "text-blue-600 font-medium"
+        }`}>
+        {apt.status === "SCHEDULED"
+          ? "Scheduled"
+          : apt.status === "COMPLETED"
+            ? "Completed"
+            : "Cancelled"}
+      </div>
+    </button>
+  );
+
   const today = new Date();
 
   return (
@@ -313,7 +367,9 @@ export default function CalendarView({ appointments }: CalendarViewProps) {
                 return (
                   <div
                     key={idx}
-                    className={`min-w-0 min-h-[95px] sm:min-h-[120px] p-1 sm:p-1.5 flex flex-col justify-between transition-colors overflow-hidden ${
+                    className={`min-w-0 ${
+                      isDesktop ? "min-h-[165px] p-2" : "min-h-[95px] sm:min-h-[120px] p-1 sm:p-1.5"
+                    } flex flex-col justify-between transition-colors overflow-hidden ${
                       isCurrentMonth ? "bg-white hover:bg-gray-50/50" : "bg-gray-50/60 text-gray-400"
                     }`}>
                     {/* Day number & count header */}
@@ -336,9 +392,13 @@ export default function CalendarView({ appointments }: CalendarViewProps) {
                       )}
                     </div>
 
-                    {/* Cleanings list - Shows only scheduled time as clickable item */}
-                    <div className='space-y-1 my-1 flex-1 overflow-hidden'>
+                    {/* Cleanings list - Desktop shows week-style card with name; mobile shows compact time pill */}
+                    <div className={isDesktop ? "space-y-1.5 my-1.5 flex-1" : "space-y-1 my-1 flex-1 overflow-hidden"}>
                       {dayApts.slice(0, 3).map((apt) => {
+                        if (isDesktop) {
+                          return renderDetailedAppointmentCard(apt);
+                        }
+
                         const isCompleted = apt.status === "COMPLETED";
                         const isCancelled = apt.status === "CANCELLED";
 
@@ -409,7 +469,9 @@ export default function CalendarView({ appointments }: CalendarViewProps) {
                 return (
                   <div
                     key={idx}
-                    className='min-w-0 min-h-[105px] sm:min-h-[150px] p-1 sm:p-2 flex flex-col justify-between bg-white hover:bg-gray-50/40 transition-colors overflow-hidden'>
+                    className={`min-w-0 ${
+                      isDesktop ? "min-h-[210px] p-2" : "min-h-[105px] sm:min-h-[150px] p-1 sm:p-2"
+                    } flex flex-col justify-between bg-white hover:bg-gray-50/40 transition-colors overflow-hidden`}>
                     {/* Header */}
                     <div className='flex items-center justify-between pb-1 border-b border-gray-100'>
                       <span
@@ -430,24 +492,33 @@ export default function CalendarView({ appointments }: CalendarViewProps) {
                       )}
                     </div>
 
-                    {/* List - Shows only scheduled time as clickable item */}
-                    <div className='space-y-1 my-1 sm:my-1.5 flex-1 overflow-y-auto max-h-[120px]'>
-                      {dayApts.map((apt) => (
-                        <button
-                          key={apt.id}
-                          type='button'
-                          onClick={() => setSelectedAppointment(apt)}
-                          title={`${formatTime(apt.date)} - ${apt.client.name} ($${apt.price.toFixed(2)}) - ${apt.status}`}
-                          className={`w-full text-center px-0.5 sm:px-1 py-1 rounded-md border text-[10px] sm:text-xs font-bold transition-all hover:shadow-2xs truncate block whitespace-nowrap ${
-                            apt.status === "COMPLETED"
-                              ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
-                              : apt.status === "CANCELLED"
-                                ? "bg-gray-50 text-gray-400 line-through border-gray-200"
-                                : "bg-blue-50 text-blue-900 border-blue-200 hover:bg-blue-100"
-                          }`}>
-                          {formatTime(apt.date)}
-                        </button>
-                      ))}
+                    {/* List - Desktop shows week-style card with name; mobile shows compact time pill */}
+                    <div
+                      className={
+                        isDesktop
+                          ? "space-y-1.5 my-1.5 flex-1 overflow-y-auto max-h-[280px]"
+                          : "space-y-1 my-1 sm:my-1.5 flex-1 overflow-y-auto max-h-[120px]"
+                      }>
+                      {dayApts.map((apt) =>
+                        isDesktop ? (
+                          renderDetailedAppointmentCard(apt)
+                        ) : (
+                          <button
+                            key={apt.id}
+                            type='button'
+                            onClick={() => setSelectedAppointment(apt)}
+                            title={`${formatTime(apt.date)} - ${apt.client.name} ($${apt.price.toFixed(2)}) - ${apt.status}`}
+                            className={`w-full text-center px-0.5 sm:px-1 py-1 rounded-md border text-[10px] sm:text-xs font-bold transition-all hover:shadow-2xs truncate block whitespace-nowrap ${
+                              apt.status === "COMPLETED"
+                                ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
+                                : apt.status === "CANCELLED"
+                                  ? "bg-gray-50 text-gray-400 line-through border-gray-200"
+                                  : "bg-blue-50 text-blue-900 border-blue-200 hover:bg-blue-100"
+                            }`}>
+                            {formatTime(apt.date)}
+                          </button>
+                        ),
+                      )}
                     </div>
 
                     <div className='text-right pt-0.5'>
@@ -499,44 +570,7 @@ export default function CalendarView({ appointments }: CalendarViewProps) {
 
                     {/* Column Body: Appointments - Shows only first name, time, and status */}
                     <div className='p-1.5 sm:p-2 space-y-1.5 flex-1 overflow-y-auto'>
-                      {dayApts.map((apt) => (
-                        <button
-                          key={apt.id}
-                          type='button'
-                          onClick={() => setSelectedAppointment(apt)}
-                          title={`${formatTime(apt.date)} - ${apt.client.name} ($${apt.price.toFixed(2)}) - ${apt.status}`}
-                          className={`w-full p-2 rounded-xl border text-xs cursor-pointer transition-all hover:shadow-xs block ${
-                            apt.status === "COMPLETED"
-                              ? "bg-emerald-50/70 border-emerald-200 hover:border-emerald-300"
-                              : apt.status === "CANCELLED"
-                                ? "bg-gray-50 border-gray-200"
-                                : "bg-blue-50/70 border-blue-200 hover:border-blue-300"
-                          }`}>
-                          {/* 1. Time (24h) - left-aligned */}
-                          <div className='font-bold text-xs text-blue-700 tracking-tight text-left'>
-                            {formatTime(apt.date)}
-                          </div>
-                          {/* 2. Name with last name initial - left-aligned */}
-                          <div className='font-semibold text-gray-900 truncate text-xs text-left mt-0.5'>
-                            {getClientWeekName(apt.client.name)}
-                          </div>
-                          {/* 3. Thin separator line after name and centered Status */}
-                          <div
-                            className={`border-t border-black/10 mt-1.5 pt-1 text-center text-[11px] truncate ${
-                              apt.status === "COMPLETED"
-                                ? "text-emerald-700 font-medium"
-                                : apt.status === "CANCELLED"
-                                  ? "text-rose-600 font-medium line-through"
-                                  : "text-blue-600 font-medium"
-                            }`}>
-                            {apt.status === "SCHEDULED"
-                              ? "Scheduled"
-                              : apt.status === "COMPLETED"
-                                ? "Completed"
-                                : "Cancelled"}
-                          </div>
-                        </button>
-                      ))}
+                      {dayApts.map((apt) => renderDetailedAppointmentCard(apt))}
 
                       {dayApts.length === 0 && (
                         <div className='h-full flex items-center justify-center p-4 text-center'>

@@ -14,6 +14,8 @@ interface AppointmentData {
   date: string;
   price: number;
   status: string;
+  isRecurring?: boolean;
+  recurrenceFrequency?: string | null;
 }
 
 interface EditAppointmentFormProps {
@@ -28,6 +30,7 @@ export default function EditAppointmentForm({ appointment }: EditAppointmentForm
     appointment.date ? formatToDateTimeLocal(appointment.date) : "",
   );
   const [priceValue, setPriceValue] = useState(appointment.price.toFixed(2));
+  const [editScope, setEditScope] = useState<"THIS_ONLY" | "THIS_AND_FUTURE">("THIS_ONLY");
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -40,6 +43,9 @@ export default function EditAppointmentForm({ appointment }: EditAppointmentForm
       if (!isNaN(localDate.getTime())) {
         formData.set("date", localDate.toISOString());
       }
+    }
+    if (appointment.isRecurring && appointment.status === "SCHEDULED") {
+      formData.set("editScope", editScope);
     }
 
     const result = await updateAppointment(appointment.id, formData);
@@ -153,6 +159,75 @@ export default function EditAppointmentForm({ appointment }: EditAppointmentForm
               </div>
             </div>
           </div>
+
+          {appointment.isRecurring && appointment.status === "SCHEDULED" && (
+            <div className='space-y-2 pt-2 border-t border-gray-100'>
+              <label className='block text-xs font-semibold text-gray-700 uppercase tracking-wider'>
+                Apply Changes To
+              </label>
+              <div className='grid grid-cols-1 sm:grid-cols-2 gap-2.5'>
+                <div
+                  onClick={() => setEditScope("THIS_ONLY")}
+                  className={`p-3.5 rounded-xl border-2 transition-all cursor-pointer flex items-start gap-2.5 ${
+                    editScope === "THIS_ONLY"
+                      ? "border-blue-600 bg-blue-50/40 shadow-2xs"
+                      : "border-gray-200 hover:border-gray-300 bg-white"
+                  }`}>
+                  <input
+                    type='radio'
+                    id='edit-page-scope-single'
+                    name='editScopeRadio'
+                    value='THIS_ONLY'
+                    checked={editScope === "THIS_ONLY"}
+                    onChange={() => setEditScope("THIS_ONLY")}
+                    className='mt-0.5 text-blue-600 focus:ring-blue-500 cursor-pointer'
+                  />
+                  <div className='min-w-0 flex-1'>
+                    <label
+                      htmlFor='edit-page-scope-single'
+                      className='font-bold text-xs sm:text-sm text-gray-900 block cursor-pointer'>
+                      Only this appointment
+                    </label>
+                    <p className='text-[11px] text-gray-500 mt-0.5 leading-snug'>
+                      Keeps the regular{" "}
+                      {appointment.recurrenceFrequency
+                        ? appointment.recurrenceFrequency.toLowerCase()
+                        : "recurring"}{" "}
+                      schedule unchanged.
+                    </p>
+                  </div>
+                </div>
+
+                <div
+                  onClick={() => setEditScope("THIS_AND_FUTURE")}
+                  className={`p-3.5 rounded-xl border-2 transition-all cursor-pointer flex items-start gap-2.5 ${
+                    editScope === "THIS_AND_FUTURE"
+                      ? "border-blue-600 bg-blue-50/40 shadow-2xs"
+                      : "border-gray-200 hover:border-gray-300 bg-white"
+                  }`}>
+                  <input
+                    type='radio'
+                    id='edit-page-scope-future'
+                    name='editScopeRadio'
+                    value='THIS_AND_FUTURE'
+                    checked={editScope === "THIS_AND_FUTURE"}
+                    onChange={() => setEditScope("THIS_AND_FUTURE")}
+                    className='mt-0.5 text-blue-600 focus:ring-blue-500 cursor-pointer'
+                  />
+                  <div className='min-w-0 flex-1'>
+                    <label
+                      htmlFor='edit-page-scope-future'
+                      className='font-bold text-xs sm:text-sm text-gray-900 block cursor-pointer'>
+                      This and all future appointments
+                    </label>
+                    <p className='text-[11px] text-gray-500 mt-0.5 leading-snug'>
+                      Updates this visit, all upcoming cleanings in this series, and future auto-renewals.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Form Actions */}
           <div className='flex items-center justify-end gap-3 pt-4 border-t border-gray-100'>

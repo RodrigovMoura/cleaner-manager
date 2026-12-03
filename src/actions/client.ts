@@ -40,10 +40,21 @@ export async function getClientById(id: string) {
       appointments: {
         include: {
           invoice: true,
+          series: {
+            select: {
+              id: true,
+              frequency: true,
+              status: true,
+              autoRenew: true,
+            },
+          },
         },
         orderBy: {
           date: "desc",
         },
+      },
+      recurringSchedules: {
+        orderBy: [{ status: "asc" }, { createdAt: "desc" }],
       },
       invoices: {
         orderBy: {

@@ -214,6 +214,29 @@ export default function AutomationsDashboard({ initialClients }: AutomationsDash
         )}
       </div>
 
+      {/* Recurring Schedules Info Notice */}
+      <div className='bg-blue-50/70 border border-blue-200/80 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4'>
+        <div className='flex items-start gap-3'>
+          <span className='text-2xl mt-0.5'>🔁</span>
+          <div>
+            <h3 className='text-sm font-bold text-blue-950'>
+              Looking for Automatic Recurring Schedules?
+            </h3>
+            <p className='text-xs text-blue-800/90 mt-1 leading-relaxed max-w-2xl'>
+              Ongoing weekly, bi-weekly, and monthly cleanings auto-renew automatically until cancelled.
+              To view or end a recurring schedule for a client, simply open the desired client&apos;s profile.
+            </p>
+          </div>
+        </div>
+
+        <Link
+          href='/clients'
+          className='shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-blue-700 bg-white hover:bg-blue-50 border border-blue-200 rounded-xl transition-colors shadow-2xs'>
+          <span>Open Client Profiles</span>
+          <span>→</span>
+        </Link>
+      </div>
+
       {/* Confirmation Modal for Safety Pause */}
       {showPauseModal && (
         <div
